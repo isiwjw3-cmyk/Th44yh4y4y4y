@@ -1,0 +1,2032 @@
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Stats = game:GetService("Stats")
+
+local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
+local function getSafeGuiParent()
+	if type(gethui) == "function" then
+		local ok, hui = pcall(gethui)
+		if ok and typeof(hui) == "Instance" then
+			return hui
+		end
+	end
+	local pg = player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 10)
+	if pg then
+		return pg
+	end
+	return game:GetService("CoreGui")
+end
+
+local guiParent = getSafeGuiParent()
+local existing = guiParent and guiParent:FindFirstChild("BlankRedDarkGUI")
+if existing then
+	pcall(function() existing:Destroy() end)
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "BlankRedDarkGUI"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+pcall(function()
+	screenGui.Parent = guiParent
+end)
+if not screenGui.Parent then
+	local pgFallback = player:FindFirstChildOfClass("PlayerGui")
+	if pgFallback then
+		screenGui.Parent = pgFallback
+	end
+end
+
+local baseW, baseH, topH = 460, 285, 40
+local currentScale, isMinimized = 50, false
+local activeGuiDisp = "ไทย (Thai)"
+local pendingGuiLang = nil
+local activeTab = "settings" -- หมวดหมู่ ⚙️ การตั้งค่า อยู่บนสุดเสมอ
+local flySpeed = 65 -- ความเร็วบินเริ่มต้น (1 - 900)
+local runEnabled = false
+local runSpeed = 48 -- ความเร็ววิ่งเริ่มต้น (1 - 900)
+local jumpEnabled = false
+local jumpHeight = 120 -- ความสูงกระโดดเริ่มต้น (1 - 900)
+local noclipEnabled = false
+local gameTranslateEnabled = false
+
+local LANGS = {
+	th = {
+		title="MOD MENU", open="เปิด GUI",
+		catSettings="⚙️ การตั้งค่า", catMain="💠 ฟังก์ชันหลัก", catAi="💻 คุยAi",
+		flySec="🛸 บิน (3D Camera Fly)", flyToggleOn="เปิดบิน: เปิดอยู่", flyToggleOff="เปิดบิน: ปิดอยู่",
+		flySpdSec="ปรับความเร็วบิน (1 - 900)",
+		flyHint="บังคับทิศทางเหมือนเดิน: หันกล้องขึ้นเดินหน้า=บินขึ้น | หันลงเดินหน้า=บินลง | หยุดเดิน=ลอยค้างกลางอากาศ",
+		runSec="🏃 วิ่งเร็ว (Speed Run)", runToggleOn="เปิดวิ่งเร็ว: เปิดอยู่", runToggleOff="เปิดวิ่งเร็ว: ปิดอยู่",
+		runSpdSec="ปรับความเร็ววิ่ง (1 - 900)",
+		jumpSec="⏫ กระโดดสูง (High Jump)", jumpToggleOn="เปิดกระโดดสูง: เปิดอยู่", jumpToggleOff="เปิดกระโดดสูง: ปิดอยู่",
+		jumpSpdSec="ปรับความสูงกระโดด (1 - 900)",
+		noclipSec="👻 ทะลุกำแพง (Noclip)", noclipToggleOn="เปิดทะลุกำแพง: เปิดอยู่", noclipToggleOff="เปิดทะลุกำแพง: ปิดอยู่",
+		noclipHint="เดินทะลุกำแพงได้ | เมื่อเปิดร่วมกับฟังก์ชันบิน จะทะลุบล็อกใต้เท้าและบล็อกบนหัวได้",
+		gameTransSec="🌐 แปลภาษาเกม (Translate to Thai)", gameTransToggleOn="เปิดแปลภาษาเกม: เปิดอยู่", gameTransToggleOff="เปิดแปลภาษาเกม: ปิดอยู่",
+		guiSec="ภาษา (GUI)", guiHint="พิมพ์ภาษา/ประเทศ เช่น Thai, English, Japanese...", ok="ยืนยัน",
+		scaleSec="ปรับหน้าต่าง GUI (1 - 100)",
+		pingSec="ความปิงเซิฟ (Server Ping & Speed)",
+		pingStat="🟢 เล่นได้ดี | 🟡 พอเล่นได้ | 🔴 เล่นไม่ได้เลย",
+		pingLbl="ปิงเซิฟ (Ping)", srvFpsLbl="ความเร็วเซิฟ (Server FPS)", charSpdLbl="ความเร็วตัวละคร",
+		gLabel="ภาษา GUI"
+	},
+	en = {
+		title="MOD MENU", open="OPEN GUI",
+		catSettings="⚙️ Settings", catMain="💠 Main Functions", catAi="💻 AI Chat",
+		flySec="🛸 Fly (3D Camera Fly)", flyToggleOn="Fly: ON", flyToggleOff="Fly: OFF",
+		flySpdSec="Fly Speed (1 - 900)",
+		flyHint="Move like walking: Aim up & forward=Fly up | Aim down & forward=Fly down | Stop=Hover in air",
+		runSec="🏃 Speed Run", runToggleOn="Speed Run: ON", runToggleOff="Speed Run: OFF",
+		runSpdSec="Run Speed (1 - 900)",
+		jumpSec="⏫ High Jump", jumpToggleOn="High Jump: ON", jumpToggleOff="High Jump: OFF",
+		jumpSpdSec="Jump Height (1 - 900)",
+		noclipSec="👻 Noclip", noclipToggleOn="Noclip: ON", noclipToggleOff="Noclip: OFF",
+		noclipHint="Walk through walls | With Fly enabled, passes through floor below and ceiling above",
+		gameTransSec="🌐 Game Translate (Thai)", gameTransToggleOn="Game Translate: ON", gameTransToggleOff="Game Translate: OFF",
+		guiSec="GUI Language", guiHint="Type language/country e.g. Thai, English, Japanese...", ok="Confirm",
+		scaleSec="GUI Window Size (1 - 100)",
+		pingSec="Server Ping & Speed",
+		pingStat="🟢 Smooth | 🟡 Playable | 🔴 Unplayable",
+		pingLbl="Server Ping", srvFpsLbl="Server Speed (FPS)", charSpdLbl="Character Speed",
+		gLabel="GUI Lang"
+	},
+	hi = {
+		title="MOD MENU", open="GUI खोलें",
+		catSettings="⚙️ सेटिंग्स", catMain="💠 मुख्य फ़ंक्शन", catAi="💻 AI चैट",
+		flySec="🛸 उड़ान (3D Camera Fly)", flyToggleOn="उड़ान: चालू", flyToggleOff="उड़ान: बंद",
+		flySpdSec="उड़ान गति (1 - 900)",
+		flyHint="चलने जैसा नियंत्रण: ऊपर देखकर आगे=ऊपर उड़ें | नीचे देखकर आगे=नीचे उड़ें | रुकें=हवा में स्थिर",
+		runSec="🏃 तेज़ दौड़ (Speed Run)", runToggleOn="तेज़ दौड़: चालू", runToggleOff="तेज़ दौड़: बंद",
+		runSpdSec="दौड़ने की गति (1 - 900)",
+		jumpSec="⏫ ऊँची कूद (High Jump)", jumpToggleOn="ऊँची कूद: चालू", jumpToggleOff="ऊँची कूद: बंद",
+		jumpSpdSec="कूद की ऊँचाई (1 - 900)",
+		noclipSec="👻 दीवार पार (Noclip)", noclipToggleOn="दीवार पार: चालू", noclipToggleOff="दीवार पार: बंद",
+		noclipHint="दीवारों के पार चलें | उड़ान के साथ नीचे फ़र्श और ऊपर छत के ब्लॉक भी पार होंगे",
+		gameTransSec="🌐 गेम अनुवाद (थाई)", gameTransToggleOn="गेम अनुवाद: चालू", gameTransToggleOff="गेम अनुवाद: बंद",
+		guiSec="GUI भाषा", guiHint="भाषा/देश लिखें जैसे Thai, English, Hindi...", ok="पुष्टि करें",
+		scaleSec="GUI विंडो आकार (1 - 100)",
+		pingSec="सर्वर पिंग और स्पीड",
+		pingStat="🟢 अच्छा | 🟡 ठीक-ठाक | 🔴 खेलने लायक नहीं",
+		pingLbl="सर्वर पिंग", srvFpsLbl="सर्वर स्पीड", charSpdLbl="खिलाड़ी की गति",
+		gLabel="GUI भाषा"
+	},
+	zh = {
+		title="MOD MENU", open="打开 GUI",
+		catSettings="⚙️ 设置", catMain="💠 核心功能", catAi="💻 聊AI",
+		flySec="🛸 飞行 (3D 视角飞行)", flyToggleOn="飞行: 开启", flyToggleOff="飞行: 关闭",
+		flySpdSec="调整飞行速度 (1 - 900)",
+		flyHint="像走路一样移动: 镜头朝上前进=向上飞 | 镜头朝下前进=向下飞 | 停下=悬停空中",
+		runSec="🏃 快速奔跑 (Speed Run)", runToggleOn="快速奔跑: 开启", runToggleOff="快速奔跑: 关闭",
+		runSpdSec="调整奔跑速度 (1 - 900)",
+		jumpSec="⏫ 超级跳跃 (High Jump)", jumpToggleOn="超级跳跃: 开启", jumpToggleOff="超级跳跃: 关闭",
+		jumpSpdSec="调整跳跃高度 (1 - 900)",
+		noclipSec="👻 穿墙 (Noclip)", noclipToggleOn="穿墙: 开启", noclipToggleOff="穿墙: 关闭",
+		noclipHint="可穿墙行走 | 开启飞行时可穿过脚下方块与头顶上方方块",
+		gameTransSec="🌐 游戏翻译 (泰语)", gameTransToggleOn="游戏翻译: 开启", gameTransToggleOff="游戏翻译: 关闭",
+		guiSec="GUI 语言", guiHint="输入语言/国家 例如 Thai, English, Japanese...", ok="确认",
+		scaleSec="调整 GUI 窗口大小 (1 - 100)",
+		pingSec="服务器延迟与速度",
+		pingStat="🟢 流畅 | 🟡 可玩 | 🔴 无法游玩",
+		pingLbl="服务器延迟", srvFpsLbl="服务器速度", charSpdLbl="角色速度",
+		gLabel="GUI 语言"
+	},
+	ja = {
+		title="MOD MENU", open="GUIを開く",
+		catSettings="⚙️ 設定", catMain="💠 メイン機能", catAi="💻 AIチャット",
+		flySec="🛸 飛行 (3Dカメラフライト)", flyToggleOn="飛行: ON", flyToggleOff="飛行: OFF",
+		flySpdSec="飛行速度 (1 - 900)",
+		flyHint="歩くように移動: 上を向いて前進=上昇 | 下を向いて前進=下降 | 停止=空中でホバリング",
+		runSec="🏃 高速ダッシュ (Speed Run)", runToggleOn="高速ダッシュ: ON", runToggleOff="高速ダッシュ: OFF",
+		runSpdSec="走る速度 (1 - 900)",
+		jumpSec="⏫ ハイジャンプ (High Jump)", jumpToggleOn="ハイジャンプ: ON", jumpToggleOff="ハイジャンプ: OFF",
+		jumpSpdSec="ジャンプの高さ (1 - 900)",
+		noclipSec="👻 壁抜け (Noclip)", noclipToggleOn="壁抜け: ON", noclipToggleOff="壁抜け: OFF",
+		noclipHint="壁をすり抜けて歩行可能 | 飛行と併用すると足元や頭上のブロックも通過可能",
+		gameTransSec="🌐 ゲーム翻訳 (タイ語)", gameTransToggleOn="ゲーム翻訳: ON", gameTransToggleOff="ゲーム翻訳: OFF",
+		guiSec="GUI言語", guiHint="言語・国を入力 例: Thai, English, Japanese...", ok="確定",
+		scaleSec="GUIウィンドウサイズ (1 - 100)",
+		pingSec="サーバーPingと速度",
+		pingStat="🟢 快適 | 🟡 プレイ可能 | 🔴 プレイ不可",
+		pingLbl="サーバーPing", srvFpsLbl="サーバー速度", charSpdLbl="キャラ速度",
+		gLabel="GUI言語"
+	},
+	ko = {
+		title="MOD MENU", open="GUI 열기",
+		catSettings="⚙️ 설정", catMain="💠 주요 기능", catAi="💻 AI 채팅",
+		flySec="🛸 비행 (3D 카메라 비행)", flyToggleOn="비행: 켜짐", flyToggleOff="비행: 꺼짐",
+		flySpdSec="비행 속도 (1 - 900)",
+		flyHint="걷기처럼 조작: 위를 보고 전진=상승 | 아래를 보고 전진=하강 | 멈춤=공중 호버링",
+		runSec="🏃 빠른 달리기 (Speed Run)", runToggleOn="빠른 달리기: 켜짐", runToggleOff="빠른 달리기: 꺼짐",
+		runSpdSec="달리기 속도 (1 - 900)",
+		jumpSec="⏫ 높은 점프 (High Jump)", jumpToggleOn="높은 점프: 켜짐", jumpToggleOff="높은 점프: 꺼짐",
+		jumpSpdSec="점프 높이 (1 - 900)",
+		noclipSec="👻 벽 통과 (Noclip)", noclipToggleOn="벽 통과: 켜짐", noclipToggleOff="벽 통과: 꺼짐",
+		noclipHint="벽을 뚫고 이동 가능 | 비행과 함께 켜면 발밑과 머리 위 블록도 통과 가능",
+		gameTransSec="🌐 게임 번역 (태국어)", gameTransToggleOn="게임 번역: 켜짐", gameTransToggleOff="게임 번역: 꺼짐",
+		guiSec="GUI 언어", guiHint="언어/국가 입력 예: Thai, English, Korean...", ok="확인",
+		scaleSec="GUI 창 크기 (1 - 100)",
+		pingSec="서버 핑 및 속도",
+		pingStat="🟢 원활 | 🟡 보통 | 🔴 플레이 불가",
+		pingLbl="서버 핑", srvFpsLbl="서버 속도", charSpdLbl="캐릭터 속도",
+		gLabel="GUI 언어"
+	},
+}
+
+local ALIAS = {
+	th={"th","th-th","ไทย (Thai)"}, thai={"th","th-th","ไทย (Thai)"}, thailand={"th","th-th","ไทย (Thai)"}, ["ไทย"]={"th","th-th","ไทย (Thai)"},
+	en={"en","en-us","English"}, eng={"en","en-us","English"}, english={"en","en-us","English"}, england={"en","en-gb","England (English)"}, uk={"en","en-gb","UK (English)"}, us={"en","en-us","US (English)"}, usa={"en","en-us","USA (English)"}, ["อังกฤษ"]={"en","en-us","อังกฤษ (English)"},
+	hi={"hi","hi-in","Hindi (India)"}, hindi={"hi","hi-in","Hindi (India)"}, india={"hi","hi-in","India (Hindi)"}, ["อินเดีย"]={"hi","hi-in","อินเดีย (Hindi)"},
+	zh={"zh","zh-cn","Chinese"}, ["zh-cn"]={"zh","zh-cn","Chinese"}, ["zh-tw"]={"zh","zh-tw","Chinese (TW)"}, chinese={"zh","zh-cn","Chinese"}, china={"zh","zh-cn","China (Chinese)"}, ["จีน"]={"zh","zh-cn","จีน (Chinese)"},
+	ja={"ja","ja-jp","Japanese"}, japanese={"ja","ja-jp","Japanese"}, japan={"ja","ja-jp","Japan"}, ["ญี่ปุ่น"]={"ja","ja-jp","ญี่ปุ่น"},
+	ko={"ko","ko-kr","Korean"}, korean={"ko","ko-kr","Korean"}, korea={"ko","ko-kr","Korea"}, ["เกาหลี"]={"ko","ko-kr","เกาหลี"},
+	es={"en","es-es","Spanish"}, spanish={"en","es-es","Spanish"}, spain={"en","es-es","Spain"}, ["สเปน"]={"en","es-es","สเปน"},
+	fr={"en","fr-fr","French"}, french={"en","fr-fr","French"}, france={"en","fr-fr","France"}, ["ฝรั่งเศส"]={"en","fr-fr","ฝรั่งเศส"},
+	de={"en","de-de","German"}, german={"en","de-de","German"}, germany={"en","de-de","Germany"}, ["เยอรมัน"]={"en","de-de","เยอรมัน"},
+	ru={"en","ru-ru","Russian"}, russian={"en","ru-ru","Russian"}, russia={"en","ru-ru","Russia"}, ["รัสเซีย"]={"en","ru-ru","รัสเซีย"},
+	vi={"en","vi-vn","Vietnamese"}, vietnamese={"en","vi-vn","Vietnamese"}, vietnam={"en","vi-vn","Vietnam"}, ["เวียดนาม"]={"en","vi-vn","เวียดนาม"},
+	id={"en","id-id","Indonesian"}, indonesian={"en","id-id","Indonesian"}, indonesia={"en","id-id","Indonesia"}, ["อินโดนีเซีย"]={"en","id-id","อินโดนีเซีย"},
+}
+
+local function resolveLang(raw)
+	if type(raw) ~= "string" then return nil, nil, nil end
+	local s = string.lower(raw:match("^%s*(.-)%s*$") or "")
+	if s == "" then return nil, nil, nil end
+	if ALIAS[s] then return ALIAS[s][1], ALIAS[s][2], ALIAS[s][3] end
+	local clean = raw:match("^%s*(.-)%s*$")
+	return LANGS[s] and s or "en", s, clean:sub(1,1):upper() .. clean:sub(2)
+end
+
+local function styleBox(inst, r, strokeCol, strokeThick)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r)
+	c.Parent = inst
+	if strokeCol then
+		local st = Instance.new("UIStroke")
+		st.Color = strokeCol
+		st.Thickness = strokeThick or 1
+		st.Parent = inst
+	end
+	return inst
+end
+
+local toggleBtn = styleBox(Instance.new("TextButton"), 6, Color3.fromRGB(220,38,38), 1.2)
+toggleBtn.Size = UDim2.new(0,88,0,28)
+toggleBtn.Position = UDim2.new(0,12,0.5,-14)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(22,12,14)
+toggleBtn.Text = "เปิด GUI"
+toggleBtn.TextColor3 = Color3.fromRGB(255,75,75)
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 11
+toggleBtn.Visible = false
+toggleBtn.Parent = screenGui
+
+local mainFrame = styleBox(Instance.new("Frame"), 10, Color3.fromRGB(225,29,46), 1.5)
+mainFrame.Size = UDim2.new(0,baseW,0,baseH)
+mainFrame.Position = UDim2.new(0.5,-baseW/2,0.58,-baseH/2)
+mainFrame.BackgroundColor3 = Color3.fromRGB(14,14,16)
+mainFrame.BorderSizePixel = 0
+mainFrame.ClipsDescendants = true
+mainFrame.Parent = screenGui
+
+local bgGrad = Instance.new("UIGradient")
+bgGrad.Rotation = 35
+bgGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(26,10,13)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(14,14,16)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(22,8,11)),
+})
+bgGrad.Parent = mainFrame
+
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1,0,0,topH)
+topBar.BackgroundColor3 = Color3.fromRGB(20,12,14)
+topBar.BorderSizePixel = 0
+topBar.Parent = mainFrame
+
+local topLine = Instance.new("Frame")
+topLine.Size = UDim2.new(1,0,0,1)
+topLine.Position = UDim2.new(0,0,1,-1)
+topLine.BackgroundColor3 = Color3.fromRGB(185,28,28)
+topLine.BorderSizePixel = 0
+topLine.Parent = topBar
+
+local avatarBox = styleBox(Instance.new("Frame"), 8, Color3.fromRGB(239,68,68), 1.5)
+avatarBox.Size = UDim2.new(0,42,0,42)
+avatarBox.Position = UDim2.new(0,10,0,6)
+avatarBox.BackgroundColor3 = Color3.fromRGB(24,24,28)
+avatarBox.ZIndex = 3
+avatarBox.Parent = mainFrame
+
+local avatarImg = styleBox(Instance.new("ImageLabel"), 6)
+avatarImg.Size = UDim2.new(1,-4,1,-4)
+avatarImg.Position = UDim2.new(0,2,0,2)
+avatarImg.BackgroundTransparency = 1
+avatarImg.ScaleType = Enum.ScaleType.Crop
+avatarImg.ZIndex = 3
+avatarImg.Parent = avatarBox
+
+task.spawn(function()
+	local ok, url = pcall(function()
+		return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+	end)
+	if ok and url then avatarImg.Image = url end
+end)
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1,-135,1,0)
+titleLabel.Position = UDim2.new(0,60,0,0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "MOD MENU"
+titleLabel.TextColor3 = Color3.new(1,1,1)
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Font = Enum.Font.GothamBlack
+titleLabel.TextSize = 14
+titleLabel.Parent = topBar
+
+local function makeTopBtn(txt, xOff, bgCol)
+	local b = styleBox(Instance.new("TextButton"), 5)
+	b.Size = UDim2.new(0,24,0,22)
+	b.Position = UDim2.new(1,xOff,0.5,-11)
+	b.BackgroundColor3 = bgCol
+	b.Text = txt
+	b.TextColor3 = Color3.new(1,1,1)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 13
+	b.Parent = topBar
+	return b
+end
+local minimizeBtn = makeTopBtn("-", -58, Color3.fromRGB(32,22,25))
+local closeBtn = makeTopBtn("X", -30, Color3.fromRGB(153,27,27))
+
+local contentArea = Instance.new("Frame")
+contentArea.Size = UDim2.new(1,-18,1,-60)
+contentArea.Position = UDim2.new(0,9,0,54)
+contentArea.BackgroundTransparency = 1
+contentArea.Parent = mainFrame
+
+local leftPanel = styleBox(Instance.new("Frame"), 8, Color3.fromRGB(127,29,29), 1)
+leftPanel.Size = UDim2.new(0.31,-4,1,0)
+leftPanel.BackgroundColor3 = Color3.fromRGB(18,15,17)
+leftPanel.BackgroundTransparency = 0.2
+leftPanel.BorderSizePixel = 0
+leftPanel.Parent = contentArea
+
+local function makeTabBtn(yPos)
+	local b = styleBox(Instance.new("TextButton"), 6)
+	b.Size = UDim2.new(1,-10,0,30)
+	b.Position = UDim2.new(0,5,0,yPos)
+	b.BorderSizePixel = 0
+	b.TextColor3 = Color3.new(1,1,1)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	b.TextXAlignment = Enum.TextXAlignment.Left
+	b.Parent = leftPanel
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0,8)
+	pad.Parent = b
+	return b
+end
+
+-- หมวดหมู่บนสุดเสมอ: ⚙️ การตั้งค่า | หมวดหมู่ถัดลงมา: 💠 ฟังก์ชันหลัก | 💻 คุยAi
+local settingsTabBtn = makeTabBtn(6)
+local mainTabBtn = makeTabBtn(42)
+local aiTabBtn = makeTabBtn(78)
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1,-10,0,26)
+statusLabel.Position = UDim2.new(0,5,1,-30)
+statusLabel.BackgroundTransparency = 1
+statusLabel.TextColor3 = Color3.fromRGB(180,180,185)
+statusLabel.TextWrapped = true
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextYAlignment = Enum.TextYAlignment.Top
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 9
+statusLabel.Parent = leftPanel
+
+local rightPanel = styleBox(Instance.new("ScrollingFrame"), 8, Color3.fromRGB(127,29,29), 1)
+rightPanel.Size = UDim2.new(0.69,-4,1,0)
+rightPanel.Position = UDim2.new(0.31,8,0,0)
+rightPanel.BackgroundColor3 = Color3.fromRGB(18,15,17)
+rightPanel.BackgroundTransparency = 0.2
+rightPanel.BorderSizePixel = 0
+rightPanel.ScrollBarThickness = 3
+rightPanel.ScrollBarImageColor3 = Color3.fromRGB(220,38,38)
+rightPanel.CanvasSize = UDim2.new(0,0,0,275)
+rightPanel.Parent = contentArea
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0,8)
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Parent = rightPanel
+
+local rightPad = Instance.new("UIPadding")
+rightPad.PaddingTop = UDim.new(0,8)
+rightPad.PaddingBottom = UDim.new(0,8)
+rightPad.PaddingLeft = UDim.new(0,8)
+rightPad.PaddingRight = UDim.new(0,8)
+rightPad.Parent = rightPanel
+
+listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	rightPanel.CanvasSize = UDim2.new(0,0,0,listLayout.AbsoluteContentSize.Y + 16)
+end)
+
+local function makeCard(parentFrame, h, order)
+	local f = styleBox(Instance.new("Frame"), 7, Color3.fromRGB(110,25,25), 1)
+	f.LayoutOrder = order
+	f.Size = UDim2.new(1,0,0,h)
+	f.BackgroundColor3 = Color3.fromRGB(24,18,20)
+	f.BorderSizePixel = 0
+	f.Parent = parentFrame
+	return f
+end
+
+local function makeLabel(parent, txt, pos, sz, col, fnt, tsz, align)
+	local l = Instance.new("TextLabel")
+	l.Size = sz
+	l.Position = pos
+	l.BackgroundTransparency = 1
+	l.Text = txt
+	l.TextColor3 = col
+	l.Font = fnt
+	l.TextSize = tsz
+	l.TextXAlignment = align or Enum.TextXAlignment.Left
+	l.Parent = parent
+	return l
+end
+
+local function makeSliderRow(parentCard, titleText, initVal, minVal, maxVal, yTop, onChange)
+	local sTitle = makeLabel(parentCard, titleText, UDim2.new(0,6,0,yTop), UDim2.new(0.75,-6,0,18), Color3.fromRGB(255,110,110), Enum.Font.GothamBold, 11)
+	local sValLbl = makeLabel(parentCard, tostring(initVal), UDim2.new(0.75,0,0,yTop), UDim2.new(0.25,-6,0,18), Color3.new(1,1,1), Enum.Font.GothamBold, 11, Enum.TextXAlignment.Right)
+
+	local track = styleBox(Instance.new("Frame"), 999)
+	track.Size = UDim2.new(1,-16,0,8)
+	track.Position = UDim2.new(0,8,0,yTop + 27)
+	track.BackgroundColor3 = Color3.fromRGB(45,32,35)
+	track.BorderSizePixel = 0
+	track.Parent = parentCard
+
+	local initRatio = math.clamp((initVal - minVal) / math.max(1, (maxVal - minVal)), 0, 1)
+	local fill = styleBox(Instance.new("Frame"), 999)
+	fill.Size = UDim2.new(initRatio,0,1,0)
+	fill.BackgroundColor3 = Color3.fromRGB(220,38,38)
+	fill.BorderSizePixel = 0
+	fill.Parent = track
+
+	local knob = styleBox(Instance.new("TextButton"), 999)
+	knob.Size = UDim2.new(0,14,0,14)
+	knob.Position = UDim2.new(initRatio,-7,0.5,-7)
+	knob.BackgroundColor3 = Color3.new(1,1,1)
+	knob.Text = ""
+	knob.Parent = track
+
+	local function setSliderVal(rawVal)
+		local clamped = math.clamp(math.floor(rawVal + 0.5), minVal, maxVal)
+		sValLbl.Text = tostring(clamped)
+		local r = (clamped - minVal) / math.max(1, (maxVal - minVal))
+		fill.Size = UDim2.new(r,0,1,0)
+		knob.Position = UDim2.new(r,-7,0.5,-7)
+		onChange(clamped, r)
+	end
+
+	local sliding = false
+	local function moveKnob(x)
+		local a = math.clamp((x - track.AbsolutePosition.X) / math.max(1, track.AbsoluteSize.X), 0, 1)
+		setSliderVal(minVal + a * (maxVal - minVal))
+	end
+
+	track.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			sliding = true
+			moveKnob(i.Position.X)
+		end
+	end)
+	knob.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			sliding = true
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			sliding = false
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(i)
+		if sliding and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			moveKnob(i.Position.X)
+		end
+	end)
+
+	return sTitle, sValLbl, setSliderVal
+end
+
+-- คอนเทนเนอร์ของหมวด ⚙️ การตั้งค่า
+local settingsContainer = Instance.new("Frame")
+settingsContainer.Size = UDim2.new(1,0,0,250)
+settingsContainer.BackgroundTransparency = 1
+settingsContainer.LayoutOrder = 1
+settingsContainer.Visible = true
+settingsContainer.Parent = rightPanel
+
+local settingsList = Instance.new("UIListLayout")
+settingsList.Padding = UDim.new(0,8)
+settingsList.SortOrder = Enum.SortOrder.LayoutOrder
+settingsList.Parent = settingsContainer
+settingsList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	settingsContainer.Size = UDim2.new(1,0,0,settingsList.AbsoluteContentSize.Y)
+end)
+
+-- คอนเทนเนอร์ของหมวด 💠 ฟังก์ชันหลัก
+local mainContainer = Instance.new("Frame")
+mainContainer.Size = UDim2.new(1,0,0,430)
+mainContainer.BackgroundTransparency = 1
+mainContainer.LayoutOrder = 2
+mainContainer.Visible = false
+mainContainer.Parent = rightPanel
+
+local mainList = Instance.new("UIListLayout")
+mainList.Padding = UDim.new(0,8)
+mainList.SortOrder = Enum.SortOrder.LayoutOrder
+mainList.Parent = mainContainer
+mainList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	mainContainer.Size = UDim2.new(1,0,0,mainList.AbsoluteContentSize.Y)
+end)
+
+-- คอนเทนเนอร์ของหมวด 💻 คุยAi
+local aiContainer = Instance.new("Frame")
+aiContainer.Size = UDim2.new(1,0,0,206)
+aiContainer.BackgroundTransparency = 1
+aiContainer.LayoutOrder = 3
+aiContainer.Visible = false
+aiContainer.Parent = rightPanel
+
+-- ช่องแสดงข้อความกว้างๆ ใหญ่ๆ ด้านบน
+local aiChatFrame = styleBox(Instance.new("Frame"), 7, Color3.fromRGB(110,25,25), 1)
+aiChatFrame.Size = UDim2.new(1,0,1,-38)
+aiChatFrame.Position = UDim2.new(0,0,0,0)
+aiChatFrame.BackgroundColor3 = Color3.fromRGB(19,14,17)
+aiChatFrame.BorderSizePixel = 0
+aiChatFrame.Parent = aiContainer
+
+local aiChatScroll = Instance.new("ScrollingFrame")
+aiChatScroll.Size = UDim2.new(1,-6,1,-6)
+aiChatScroll.Position = UDim2.new(0,3,0,3)
+aiChatScroll.BackgroundTransparency = 1
+aiChatScroll.BorderSizePixel = 0
+aiChatScroll.ScrollBarThickness = 3
+aiChatScroll.ScrollBarImageColor3 = Color3.fromRGB(220,38,38)
+aiChatScroll.CanvasSize = UDim2.new(0,0,0,0)
+aiChatScroll.Parent = aiChatFrame
+
+local aiChatLayout = Instance.new("UIListLayout")
+aiChatLayout.Padding = UDim.new(0,5)
+aiChatLayout.SortOrder = Enum.SortOrder.LayoutOrder
+aiChatLayout.Parent = aiChatScroll
+
+local aiChatPad = Instance.new("UIPadding")
+aiChatPad.PaddingTop = UDim.new(0,4)
+aiChatPad.PaddingBottom = UDim.new(0,6)
+aiChatPad.PaddingLeft = UDim.new(0,5)
+aiChatPad.PaddingRight = UDim.new(0,5)
+aiChatPad.Parent = aiChatScroll
+
+aiChatLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	local totalH = aiChatLayout.AbsoluteContentSize.Y + 12
+	aiChatScroll.CanvasSize = UDim2.new(0,0,0,totalH)
+	aiChatScroll.CanvasPosition = Vector2.new(0, math.max(0, totalH - aiChatScroll.AbsoluteSize.Y))
+end)
+
+-- แถวพิมพ์ข้อความด้านล่าง: ช่องพิมพ์เล็กแต่ยาว + ปุ่มเล็กไม่ยาว "ส่ง"
+local aiInputRow = Instance.new("Frame")
+aiInputRow.Size = UDim2.new(1,0,0,32)
+aiInputRow.Position = UDim2.new(0,0,1,-32)
+aiInputRow.BackgroundTransparency = 1
+aiInputRow.Parent = aiContainer
+
+local aiSendBtn = styleBox(Instance.new("TextButton"), 6, Color3.fromRGB(220,38,38), 1)
+aiSendBtn.Size = UDim2.new(0,54,1,0)
+aiSendBtn.Position = UDim2.new(1,-54,0,0)
+aiSendBtn.BackgroundColor3 = Color3.fromRGB(185,28,28)
+aiSendBtn.Text = "ส่ง"
+aiSendBtn.TextColor3 = Color3.new(1,1,1)
+aiSendBtn.Font = Enum.Font.GothamBold
+aiSendBtn.TextSize = 11
+aiSendBtn.Parent = aiInputRow
+
+local aiInputBox = styleBox(Instance.new("TextBox"), 6, Color3.fromRGB(127,29,29), 1)
+aiInputBox.Size = UDim2.new(1,-60,1,0)
+aiInputBox.Position = UDim2.new(0,0,0,0)
+aiInputBox.BackgroundColor3 = Color3.fromRGB(24,18,21)
+aiInputBox.Text = ""
+aiInputBox.PlaceholderText = "💬พิมข้อความที่นี่..."
+aiInputBox.PlaceholderColor3 = Color3.fromRGB(165,160,168)
+aiInputBox.TextColor3 = Color3.new(1,1,1)
+aiInputBox.TextXAlignment = Enum.TextXAlignment.Left
+aiInputBox.ClearTextOnFocus = false
+aiInputBox.Font = Enum.Font.Gotham
+aiInputBox.TextSize = 10
+aiInputBox.Parent = aiInputRow
+
+local aiInputPad = Instance.new("UIPadding")
+aiInputPad.PaddingLeft = UDim.new(0,8)
+aiInputPad.PaddingRight = UDim.new(0,6)
+aiInputPad.Parent = aiInputBox
+
+-- การ์ดฟังก์ชัน 1: 🛸 บิน + แถบปรับความเร็วบิน 1 - 900 (ในหมวด 💠 ฟังก์ชันหลัก)
+local flyCard = makeCard(mainContainer, 142, 1)
+local flyTitleLbl = makeLabel(flyCard, "", UDim2.new(0,6,0,4), UDim2.new(1,-12,0,18), Color3.fromRGB(255,110,110), Enum.Font.GothamBold, 11)
+
+local flyToggleBtn = styleBox(Instance.new("TextButton"), 6, Color3.fromRGB(160,32,36), 1)
+flyToggleBtn.Size = UDim2.new(1,-12,0,24)
+flyToggleBtn.Position = UDim2.new(0,6,0,23)
+flyToggleBtn.BackgroundColor3 = Color3.fromRGB(36,24,27)
+flyToggleBtn.TextColor3 = Color3.new(1,1,1)
+flyToggleBtn.Font = Enum.Font.GothamBold
+flyToggleBtn.TextSize = 11
+flyToggleBtn.Parent = flyCard
+
+local flySpdTitleLbl, flySpdValLbl, setFlySpeedVal = makeSliderRow(
+	flyCard,
+	"",
+	flySpeed,
+	1,
+	900,
+	51,
+	function(newSpd)
+		flySpeed = newSpd
+	end
+)
+
+local flyHintLbl = makeLabel(flyCard, "", UDim2.new(0,6,0,104), UDim2.new(1,-12,0,34), Color3.fromRGB(203,213,225), Enum.Font.Gotham, 9)
+flyHintLbl.TextWrapped = true
+flyHintLbl.TextYAlignment = Enum.TextYAlignment.Top
+
+-- การ์ดฟังก์ชัน 2: 🏃 วิ่งเร็ว + แถบปรับความเร็ววิ่ง 1 - 900 (ในหมวด 💠 ฟังก์ชันหลัก)
+local runCard = makeCard(mainContainer, 102, 2)
+local runTitleLbl = makeLabel(runCard, "", UDim2.new(0,6,0,4), UDim2.new(1,-12,0,18), Color3.fromRGB(255,110,110), Enum.Font.GothamBold, 11)
+
+local runToggleBtn = styleBox(Instance.new("TextButton"), 6, Color3.fromRGB(160,32,36), 1)
+runToggleBtn.Size = UDim2.new(1,-12,0,24)
+runToggleBtn.Position = UDim2.new(0,6,0,23)
+runToggleBtn.BackgroundColor3 = Color3.fromRGB(36,24,27)
+runToggleBtn.TextColor3 = Color3.new(1,1,1)
+runToggleBtn.Font = Enum.Font.GothamBold
+runToggleBtn.TextSize = 11
+runToggleBtn.Parent = runCard
+
+local runSpdTitleLbl, runSpdValLbl, setRunSpeedVal = makeSliderRow(
+	runCard,
+	"",
+	runSpeed,
+	1,
+	900,
+	52,
+	function(newSpd)
+		runSpeed = newSpd
+	end
+)
+
+-- การ์ดฟังก์ชัน 3: ⏫ กระโดดสูง + แถบปรับความสูง 1 - 900 (ในหมวด 💠 ฟังก์ชันหลัก)
+local jumpCard = makeCard(mainContainer, 102, 3)
+local jumpTitleLbl = makeLabel(jumpCard, "", UDim2.new(0,6,0,4), UDim2.new(1,-12,0,18), Color3.fromRGB(255,110,110), Enum.Font.GothamBold, 11)
+
+local jumpToggleBtn = styleBox(Instance.new("TextButton"), 6, Color3.fromRGB(160,32,36), 1)
+jumpToggleBtn.Size = UDim2.new(1,-12,0,24)
+jumpToggleBtn.Position = UDim2.new(0,6,0,23)
+jumpToggleBtn.BackgroundColor3 = Color3.fromRGB(36,24,27)
+jumpToggleBtn.TextColor3 = Color3.new(1,1,1)
+jumpToggleBtn.Font = Enum.Font.GothamBold
+jumpToggleBtn.TextSize = 11
+jumpToggleBtn.Parent = jumpCard
+
+local jumpSpdTitleLbl, jumpSpdValLbl, setJumpHeightVal = makeSliderRow(
+	jumpCard,
+	"",
+	jumpHeight,
+	1,
+	900,
+	52,
+	function(newH)
+		jumpHeight = newH
+	end
+)
+
+-- การ์ดฟังก์ชัน 4: 👻 ทะลุกำแพง (ในหมวด 💠 ฟังก์ชันหลัก)
+local noclipCard = makeCard(mainContainer, 82, 4)
+local noclipTitleLbl = makeLabel(noclipCard, "", UDim2.new(0,6,0,4), UDim2.new(1,-12,0,18), Color3.fromRGB(255,110,110), Enum.Font.GothamBold, 11)
+
+local noclipToggleBtn = styleBox(Instance.new("TextButton"), 6, Color3.fromRGB(160,32,36), 1)
+noclipToggleBtn.Size = UDim2.new(1,-12,0,24)
+noclipToggleBtn.Position = UDim2.new(0,6,0,23)
+noclipToggleBtn.BackgroundColor3 = Color3.fromRGB(36,24,27)
+noclipToggleBtn.TextColor3 = Color3.new(1,1,1)
+noclipToggleBtn.Font = Enum.Font.GothamBold
+noclipToggleBtn.TextSize = 11
+noclipToggleBtn.Parent = noclipCard
+
+local noclipHintLbl = makeLabel(noclipCard, "", UDim2.new(0,6,0,50), UDim2.new(1,-12,0,28), Color3.fromRGB(203,213,225), Enum.Font.Gotham, 9)
+noclipHintLbl.TextWrapped = true
+noclipHintLbl.TextYAlignment = Enum.TextYAlignment.Top
+
+-- การ์ดฟังก์ชัน 5: 🌐 แปลภาษาเกม (ในหมวด 💠 ฟังก์ชันหลัก)
+local gameTransCard = makeCard(mainContainer, 56, 5)
+local gameTransTitleLbl = makeLabel(gameTransCard, "", UDim2.new(0,6,0,4), UDim2.new(1,-12,0,18), Color3.fromRGB(255,110,110), Enum.Font.GothamBold, 11)
+
+local gameTransToggleBtn = styleBox(Instance.new("TextButton"), 6, Color3.fromRGB(160,32,36), 1)
+gameTransToggleBtn.Size = UDim2.new(1,-12,0,24)
+gameTransToggleBtn.Position = UDim2.new(0,6,0,25)
+gameTransToggleBtn.BackgroundColor3 = Color3.fromRGB(36,24,27)
+gameTransToggleBtn.TextColor3 = Color3.new(1,1,1)
+gameTransToggleBtn.Font = Enum.Font.GothamBold
+gameTransToggleBtn.TextSize = 11
+gameTransToggleBtn.Parent = gameTransCard
+
+local quickList = { {"ไทย","ไทย"}, {"อังกฤษ","English"}, {"อินเดีย","Hindi"}, {"จีน","Chinese"} }
+
+local function makeLangBlock(order, onPick, onConfirm)
+	local card = makeCard(settingsContainer, 84, order)
+	local secLbl = makeLabel(card, "", UDim2.new(0,6,0,4), UDim2.new(1,-12,0,18), Color3.fromRGB(255,110,110), Enum.Font.GothamBold, 11)
+	local box = styleBox(Instance.new("TextBox"), 5)
+	local btns = {}
+
+	local function highlightBtn(activeBtn)
+		for _, btn in ipairs(btns) do
+			btn.BackgroundColor3 = (btn == activeBtn) and Color3.fromRGB(120,24,28) or Color3.fromRGB(36,24,27)
+		end
+	end
+
+	for i, item in ipairs(quickList) do
+		local b = styleBox(Instance.new("TextButton"), 5)
+		b.Size = UDim2.new(0.25,-5,0,22)
+		b.Position = UDim2.new((i-1)*0.25,4+(i-1),0,24)
+		b.BackgroundColor3 = Color3.fromRGB(36,24,27)
+		b.Text = item[1]
+		b.TextColor3 = Color3.fromRGB(240,240,240)
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 10
+		b.Parent = card
+		table.insert(btns, b)
+		b.MouseButton1Click:Connect(function()
+			box.Text = ""
+			highlightBtn(b)
+			onPick(item[2])
+		end)
+	end
+
+	box.Size = UDim2.new(0.72,-8,0,24)
+	box.Position = UDim2.new(0,6,0,52)
+	box.BackgroundColor3 = Color3.fromRGB(15,14,16)
+	box.Text = ""
+	box.TextColor3 = Color3.new(1,1,1)
+	box.PlaceholderColor3 = Color3.fromRGB(130,130,135)
+	box.ClearTextOnFocus = false
+	box.Font = Enum.Font.Gotham
+	box.TextSize = 10
+	box.Parent = card
+
+	box:GetPropertyChangedSignal("Text"):Connect(function()
+		if box.Text ~= "" then
+			highlightBtn(nil)
+			onPick(box.Text)
+		end
+	end)
+
+	local okBtn = styleBox(Instance.new("TextButton"), 5)
+	okBtn.Size = UDim2.new(0.28,-4,0,24)
+	okBtn.Position = UDim2.new(0.72,0,0,52)
+	okBtn.BackgroundColor3 = Color3.fromRGB(185,28,28)
+	okBtn.TextColor3 = Color3.new(1,1,1)
+	okBtn.Font = Enum.Font.GothamBold
+	okBtn.TextSize = 10
+	okBtn.Parent = card
+
+	okBtn.MouseButton1Click:Connect(function()
+		onConfirm(box.Text ~= "" and box.Text or nil)
+	end)
+
+	box.FocusLost:Connect(function(enter)
+		if enter and box.Text ~= "" then
+			onPick(box.Text)
+		end
+	end)
+
+	return secLbl, box, okBtn, highlightBtn
+end
+
+local activePack = LANGS.th
+local flyingEnabled = false
+
+local function refreshFlyBtnVisual()
+	if flyingEnabled then
+		flyToggleBtn.Text = activePack.flyToggleOn
+		flyToggleBtn.BackgroundColor3 = Color3.fromRGB(153,27,27)
+		flyToggleBtn.TextColor3 = Color3.new(1,1,1)
+	else
+		flyToggleBtn.Text = activePack.flyToggleOff
+		flyToggleBtn.BackgroundColor3 = Color3.fromRGB(36,24,27)
+		flyToggleBtn.TextColor3 = Color3.fromRGB(235,235,240)
+	end
+end
+
+local function refreshRunBtnVisual()
+	if runEnabled then
+		runToggleBtn.Text = activePack.runToggleOn
+		runToggleBtn.BackgroundColor3 = Color3.fromRGB(153,27,27)
+		runToggleBtn.TextColor3 = Color3.new(1,1,1)
+	else
+		runToggleBtn.Text = activePack.runToggleOff
+		runToggleBtn.BackgroundColor3 = Color3.fromRGB(36,24,27)
+		runToggleBtn.TextColor3 = Color3.fromRGB(235,235,240)
+	end
+end
+
+local function refreshJumpBtnVisual()
+	if jumpEnabled then
+		jumpToggleBtn.Text = activePack.jumpToggleOn
+		jumpToggleBtn.BackgroundColor3 = Color3.fromRGB(153,27,27)
+		jumpToggleBtn.TextColor3 = Color3.new(1,1,1)
+	else
+		jumpToggleBtn.Text = activePack.jumpToggleOff
+		jumpToggleBtn.BackgroundColor3 = Color3.fromRGB(36,24,27)
+		jumpToggleBtn.TextColor3 = Color3.fromRGB(235,235,240)
+	end
+end
+
+local function refreshNoclipBtnVisual()
+	if noclipEnabled then
+		noclipToggleBtn.Text = activePack.noclipToggleOn
+		noclipToggleBtn.BackgroundColor3 = Color3.fromRGB(153,27,27)
+		noclipToggleBtn.TextColor3 = Color3.new(1,1,1)
+	else
+		noclipToggleBtn.Text = activePack.noclipToggleOff
+		noclipToggleBtn.BackgroundColor3 = Color3.fromRGB(36,24,27)
+		noclipToggleBtn.TextColor3 = Color3.fromRGB(235,235,240)
+	end
+end
+
+local function refreshGameTransBtnVisual()
+	if gameTranslateEnabled then
+		gameTransToggleBtn.Text = activePack.gameTransToggleOn
+		gameTransToggleBtn.BackgroundColor3 = Color3.fromRGB(153,27,27)
+		gameTransToggleBtn.TextColor3 = Color3.new(1,1,1)
+	else
+		gameTransToggleBtn.Text = activePack.gameTransToggleOff
+		gameTransToggleBtn.BackgroundColor3 = Color3.fromRGB(36,24,27)
+		gameTransToggleBtn.TextColor3 = Color3.fromRGB(235,235,240)
+	end
+end
+
+local function refreshStatusText()
+	statusLabel.Text = activePack.gLabel .. ": " .. activeGuiDisp
+end
+
+local guiSecLbl, guiBox, guiOkBtn, highlightGuiBtn, scaleTitle, setScaleSliderVal
+local pingTitle, pingBadgeLbl, pingRowLbl, srvFpsRowLbl, charSpdRowLbl
+
+local function refreshTabVisual()
+	settingsContainer.Visible = (activeTab == "settings")
+	mainContainer.Visible = (activeTab == "main")
+	aiContainer.Visible = (activeTab == "ai")
+
+	settingsTabBtn.BackgroundColor3 = (activeTab == "settings") and Color3.fromRGB(153,27,27) or Color3.fromRGB(28,20,23)
+	mainTabBtn.BackgroundColor3 = (activeTab == "main") and Color3.fromRGB(153,27,27) or Color3.fromRGB(28,20,23)
+	aiTabBtn.BackgroundColor3 = (activeTab == "ai") and Color3.fromRGB(153,27,27) or Color3.fromRGB(28,20,23)
+
+	if activeTab == "ai" then
+		rightPanel.ScrollBarThickness = 0
+		rightPanel.CanvasPosition = Vector2.new(0, 0)
+		rightPanel.CanvasSize = UDim2.new(0, 0, 0, 0)
+	else
+		rightPanel.ScrollBarThickness = 3
+		task.defer(function()
+			rightPanel.CanvasPosition = Vector2.new(0, 0)
+			rightPanel.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 16)
+		end)
+	end
+end
+
+settingsTabBtn.MouseButton1Click:Connect(function()
+	activeTab = "settings"
+	refreshTabVisual()
+end)
+
+mainTabBtn.MouseButton1Click:Connect(function()
+	activeTab = "main"
+	refreshTabVisual()
+end)
+
+aiTabBtn.MouseButton1Click:Connect(function()
+	activeTab = "ai"
+	refreshTabVisual()
+end)
+
+local function applyGuiLang(raw)
+	local key, _, disp = resolveLang(raw)
+	if not key then return end
+	activePack = LANGS[key] or LANGS.en
+	activeGuiDisp = disp or activeGuiDisp
+	titleLabel.Text = activePack.title
+	toggleBtn.Text = activePack.open
+	settingsTabBtn.Text = activePack.catSettings
+	mainTabBtn.Text = activePack.catMain
+	aiTabBtn.Text = activePack.catAi
+	flyTitleLbl.Text = activePack.flySec
+	flySpdTitleLbl.Text = activePack.flySpdSec
+	flyHintLbl.Text = activePack.flyHint
+	runTitleLbl.Text = activePack.runSec
+	runSpdTitleLbl.Text = activePack.runSpdSec
+	jumpTitleLbl.Text = activePack.jumpSec
+	jumpSpdTitleLbl.Text = activePack.jumpSpdSec
+	noclipTitleLbl.Text = activePack.noclipSec
+	noclipHintLbl.Text = activePack.noclipHint
+	refreshFlyBtnVisual()
+	refreshRunBtnVisual()
+	refreshJumpBtnVisual()
+	refreshNoclipBtnVisual()
+	gameTransTitleLbl.Text = activePack.gameTransSec
+	refreshGameTransBtnVisual()
+	guiSecLbl.Text = activePack.guiSec
+	guiBox.PlaceholderText = activePack.guiHint
+	guiOkBtn.Text = activePack.ok
+	scaleTitle.Text = activePack.scaleSec
+	pingTitle.Text = activePack.pingSec
+	pingBadgeLbl.Text = activePack.pingStat
+	refreshStatusText()
+end
+
+guiSecLbl, guiBox, guiOkBtn, highlightGuiBtn = makeLangBlock(
+	1,
+	function(val) pendingGuiLang = val end,
+	function(typed)
+		local target = typed or pendingGuiLang
+		if target then
+			applyGuiLang(target)
+			pendingGuiLang = nil
+			guiBox.Text = ""
+			highlightGuiBtn(nil)
+		end
+	end
+)
+
+local scaleCard = makeCard(settingsContainer, 54, 2)
+local scaleValLbl, setScaleFromSlider
+scaleTitle, scaleValLbl, setScaleFromSlider = makeSliderRow(
+	scaleCard,
+	"",
+	currentScale,
+	1,
+	100,
+	4,
+	function(pct)
+		setScaleSliderVal(pct)
+	end
+)
+
+-- การ์ดฟังก์ชัน: ความปิงเซิฟ (ในหมวด ⚙️ การตั้งค่า)
+local pingCard = makeCard(settingsContainer, 84, 3)
+pingTitle = makeLabel(pingCard, "", UDim2.new(0,6,0,4), UDim2.new(0.54,-6,0,18), Color3.fromRGB(255,110,110), Enum.Font.GothamBold, 11)
+pingBadgeLbl = makeLabel(pingCard, "", UDim2.new(0.54,0,0,4), UDim2.new(0.46,-6,0,18), Color3.fromRGB(134,239,172), Enum.Font.GothamBold, 9, Enum.TextXAlignment.Right)
+
+local pingBox = styleBox(Instance.new("Frame"), 5, Color3.fromRGB(70,22,25), 1)
+pingBox.Size = UDim2.new(1,-12,0,54)
+pingBox.Position = UDim2.new(0,6,0,25)
+pingBox.BackgroundColor3 = Color3.fromRGB(16,13,15)
+pingBox.BorderSizePixel = 0
+pingBox.Parent = pingCard
+
+local statusDot = styleBox(Instance.new("Frame"), 999)
+statusDot.Size = UDim2.new(0,12,0,12)
+statusDot.Position = UDim2.new(0,8,0.5,-6)
+statusDot.BackgroundColor3 = Color3.fromRGB(34,197,94)
+statusDot.BorderSizePixel = 0
+statusDot.Parent = pingBox
+
+pingRowLbl = makeLabel(pingBox, "", UDim2.new(0,26,0,3), UDim2.new(1,-32,0,16), Color3.fromRGB(134,239,172), Enum.Font.GothamBold, 10)
+srvFpsRowLbl = makeLabel(pingBox, "", UDim2.new(0,26,0,19), UDim2.new(1,-32,0,16), Color3.fromRGB(134,239,172), Enum.Font.GothamBold, 10)
+charSpdRowLbl = makeLabel(pingBox, "", UDim2.new(0,26,0,35), UDim2.new(1,-32,0,16), Color3.fromRGB(226,232,240), Enum.Font.Gotham, 10)
+
+local function getServerPingMs()
+	local ok, val = pcall(function()
+		local netItem = Stats.Network:FindFirstChild("ServerStatsItem")
+		if netItem then
+			local pingItem = netItem:FindFirstChild("Data Ping")
+			if pingItem and type(pingItem.GetValue) == "function" then
+				return pingItem:GetValue()
+			end
+		end
+		return nil
+	end)
+	if ok and type(val) == "number" and val > 0 then
+		return val
+	end
+	local ok2, ping2 = pcall(function()
+		return player:GetNetworkPing() * 1000
+	end)
+	if ok2 and type(ping2) == "number" and ping2 >= 0 then
+		return ping2
+	end
+	return 0
+end
+
+local lastHeartbeat = os.clock()
+local smoothedServerFps = 60
+RunService.Heartbeat:Connect(function()
+	local now = os.clock()
+	local dt = now - lastHeartbeat
+	lastHeartbeat = now
+	if dt > 0 then
+		local instFps = math.clamp(1 / dt, 1, 240)
+		smoothedServerFps = smoothedServerFps + (instFps - smoothedServerFps) * 0.15
+	end
+end)
+
+local function getCharacterSpeed()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		local root = hum.RootPart
+		if root then
+			local horizVel = Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z).Magnitude
+			return horizVel, hum.WalkSpeed
+		end
+		return 0, hum.WalkSpeed
+	end
+	return 0, 16
+end
+
+local function classifyPlayability(pingMs, srvFps)
+	if pingMs > 260 or srvFps < 25 then
+		return "red", "🔴", Color3.fromRGB(239,68,68), Color3.fromRGB(252,165,165), Color3.fromRGB(95,20,24)
+	elseif pingMs <= 120 and srvFps >= 45 then
+		return "green", "🟢", Color3.fromRGB(34,197,94), Color3.fromRGB(134,239,172), Color3.fromRGB(20,83,45)
+	else
+		return "yellow", "🟡", Color3.fromRGB(234,179,8), Color3.fromRGB(253,224,71), Color3.fromRGB(92,72,16)
+	end
+end
+
+task.spawn(function()
+	while true do
+		local pingMs = math.floor(getServerPingMs() + 0.5)
+		local srvFps = math.floor(smoothedServerFps + 0.5)
+		local moveSpd, walkSpd = getCharacterSpeed()
+		local _, icon, dotCol, textCol, strokeCol = classifyPlayability(pingMs, srvFps)
+
+		statusDot.BackgroundColor3 = dotCol
+		local st = pingBox:FindFirstChildOfClass("UIStroke")
+		if st then st.Color = strokeCol end
+
+		pingRowLbl.TextColor3 = textCol
+		srvFpsRowLbl.TextColor3 = textCol
+
+		pingRowLbl.Text = string.format("%s %s: %d ms", icon, activePack.pingLbl, pingMs)
+		srvFpsRowLbl.Text = string.format("%s %s: %d FPS", icon, activePack.srvFpsLbl, srvFps)
+		charSpdRowLbl.Text = string.format("⚡ %s: %.1f (Walk: %.0f)", activePack.charSpdLbl, moveSpd, walkSpd)
+
+		task.wait(0.35)
+	end
+end)
+
+-- ระบบฟังก์ชัน: 👻 ทะลุกำแพง (เดินทะลุกำแพงได้ และเมื่อเปิดคู่กับฟังก์ชันบิน จะทะลุบล็อกใต้เท้าและบล็อกบนหัวได้)
+local noclipSteppedConn = nil
+local noclipRenderConn = nil
+local savedPartCanCollide = {}
+local noclipFloorPart = nil
+
+local function destroyNoclipFloorPart()
+	if noclipFloorPart then
+		pcall(function()
+			noclipFloorPart:Destroy()
+		end)
+		noclipFloorPart = nil
+	end
+end
+
+local function restoreNoclipCollisions()
+	destroyNoclipFloorPart()
+	for part, oldCollide in pairs(savedPartCanCollide) do
+		if part and part.Parent then
+			pcall(function()
+				part.CanCollide = oldCollide
+			end)
+		end
+	end
+	savedPartCanCollide = {}
+end
+
+local function getOrCreateNoclipFloorPart()
+	if noclipFloorPart and noclipFloorPart.Parent == workspace then
+		return noclipFloorPart
+	end
+	destroyNoclipFloorPart()
+	local p = Instance.new("Part")
+	p.Name = "BlankNoclipWalkFloor"
+	p.Anchored = true
+	p.CanCollide = true
+	p.CanTouch = false
+	p.CanQuery = false
+	p.Transparency = 1
+	p.Size = Vector3.new(4, 0.4, 4)
+	p.Parent = workspace
+	noclipFloorPart = p
+	return p
+end
+
+local function updateWalkFloorUnderFeet(char, hum, root)
+	local floorPart = getOrCreateNoclipFloorPart()
+	local hipHeight = (hum and hum.HipHeight and hum.HipHeight > 0) and hum.HipHeight or 2.0
+	local footY = root.Position.Y - (root.Size.Y * 0.5 + hipHeight)
+
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	rayParams.FilterDescendantsInstances = { char, floorPart }
+
+	local origin = Vector3.new(root.Position.X, root.Position.Y + 0.2, root.Position.Z)
+	local rayDir = Vector3.new(0, -(hipHeight + 4.0), 0)
+	local hit = workspace:Raycast(origin, rayDir, rayParams)
+
+	-- หากข้างใต้มีพื้นดินในระยะเท้า วางแผ่นรองรับไว้ใต้เท้าเฉพาะระดับพื้นจริง ไม่ดันให้ลอยขึ้นไปบนกำแพงหรือเพดาน
+	if hit and hit.Instance then
+		local floorTopY = hit.Position.Y
+		if footY >= floorTopY - 1.25 and footY <= floorTopY + 1.5 then
+			floorPart.CFrame = CFrame.new(root.Position.X, floorTopY - 0.2, root.Position.Z)
+			return
+		end
+	end
+
+	-- หากไม่มีพื้นในระยะเท้า ให้วางต่ำกว่าเท้าเล็กน้อยเพื่อไม่ให้ขวางทางเดินหรือกำแพง
+	floorPart.CFrame = CFrame.new(root.Position.X, footY - 1.5, root.Position.Z)
+end
+
+local function applyNoclipStep()
+	if not noclipEnabled then return end
+	local char = player.Character
+	if not char then return end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local root = (hum and hum.RootPart) or char:FindFirstChild("HumanoidRootPart")
+
+	for _, desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			if savedPartCanCollide[desc] == nil then
+				savedPartCanCollide[desc] = desc.CanCollide
+			end
+			desc.CanCollide = false
+		end
+	end
+
+	if flyingEnabled then
+		-- เมื่อเปิดฟังก์ชันบินร่วมด้วย: เอาแผ่นรองรับออก เพื่อให้ทะลุบล็อกใต้เท้าและบล็อกบนหัวได้
+		destroyNoclipFloorPart()
+	elseif root then
+		updateWalkFloorUnderFeet(char, hum, root)
+		-- ป้องกันตัวละครติดขอบกำแพงเมื่อเดินพุ่งเข้าหากำแพง
+		if hum and hum.MoveDirection.Magnitude > 0.05 then
+			local moveDir = hum.MoveDirection.Unit
+			local rayParams = RaycastParams.new()
+			rayParams.FilterType = Enum.RaycastFilterType.Exclude
+			rayParams.FilterDescendantsInstances = { char, noclipFloorPart }
+			local wallHit = workspace:Raycast(root.Position, moveDir * 2.2, rayParams)
+			if wallHit and wallHit.Instance then
+				local stepDist = math.min(0.32, math.max(0.12, (hum.WalkSpeed or 16) * 0.016))
+				root.CFrame = root.CFrame + (moveDir * stepDist)
+			end
+		end
+	end
+end
+
+local function setNoclip(state)
+	noclipEnabled = state
+	refreshNoclipBtnVisual()
+
+	if noclipSteppedConn then
+		noclipSteppedConn:Disconnect()
+		noclipSteppedConn = nil
+	end
+	if noclipRenderConn then
+		noclipRenderConn:Disconnect()
+		noclipRenderConn = nil
+	end
+
+	if not noclipEnabled then
+		restoreNoclipCollisions()
+		return
+	end
+
+	applyNoclipStep()
+	noclipSteppedConn = RunService.Stepped:Connect(function()
+		if not noclipEnabled then return end
+		applyNoclipStep()
+	end)
+	noclipRenderConn = RunService.RenderStepped:Connect(function()
+		if not noclipEnabled then return end
+		applyNoclipStep()
+	end)
+end
+
+noclipToggleBtn.MouseButton1Click:Connect(function()
+	setNoclip(not noclipEnabled)
+end)
+
+-- ระบบฟังก์ชัน: 🌐 แปลภาษาเกม (แปลข้อความในแมพ/ป้าย/ปุ่ม/บทสนทนาของเกมเป็นภาษาไทยทันที)
+local HttpService = game:GetService("HttpService")
+local gameTransConn = nil
+local gameTransDescConn = nil
+local savedGameTexts = {}
+local translatedCache = {}
+local pendingTranslateQueue = {}
+local isProcessingTransQueue = false
+
+local THAI_GLOSSARY = {
+	["play"] = "เล่น",
+	["start"] = "เริ่ม",
+	["start game"] = "เริ่มเกม",
+	["join"] = "เข้าร่วม",
+	["leave"] = "ออก",
+	["exit"] = "ออก",
+	["settings"] = "ตั้งค่า",
+	["setting"] = "ตั้งค่า",
+	["shop"] = "ร้านค้า",
+	["store"] = "ร้านค้า",
+	["inventory"] = "กระเป๋า",
+	["bag"] = "กระเป๋า",
+	["quest"] = "ภารกิจ",
+	["quests"] = "ภารกิจ",
+	["mission"] = "ภารกิจ",
+	["missions"] = "ภารกิจ",
+	["reward"] = "รางวัล",
+	["rewards"] = "รางวัล",
+	["claim"] = "รับรางวัล",
+	["upgrade"] = "อัปเกรด",
+	["buy"] = "ซื้อ",
+	["sell"] = "ขาย",
+	["equip"] = "สวมใส่",
+	["equipped"] = "สวมใส่อยู่",
+	["unequip"] = "ถอดออก",
+	["level"] = "เลเวล",
+	["lvl"] = "เลเวล",
+	["exp"] = "ค่าประสบการณ์",
+	["money"] = "เงิน",
+	["cash"] = "เงินสด",
+	["coins"] = "เหรียญ",
+	["coin"] = "เหรียญ",
+	["gems"] = "อัญมณี",
+	["gem"] = "อัญมณี",
+	["health"] = "พลังชีวิต",
+	["hp"] = "พลังชีวิต",
+	["energy"] = "พลังงาน",
+	["stamina"] = "ความอึด",
+	["speed"] = "ความเร็ว",
+	["jump"] = "กระโดด",
+	["attack"] = "โจมตี",
+	["defend"] = "ป้องกัน",
+	["defense"] = "พลังป้องกัน",
+	["damage"] = "ความเสียหาย",
+	["win"] = "ชนะ",
+	["victory"] = "ชัยชนะ",
+	["lose"] = "แพ้",
+	["game over"] = "จบเกม",
+	["respawn"] = "เกิดใหม่",
+	["spawn"] = "จุดเกิด",
+	["teleport"] = "วาร์ป",
+	["home"] = "หน้าหลัก",
+	["lobby"] = "ล็อบบี้",
+	["map"] = "แผนที่",
+	["boss"] = "บอส",
+	["enemy"] = "ศัตรู",
+	["enemies"] = "ศัตรู",
+	["player"] = "ผู้เล่น",
+	["players"] = "ผู้เล่น",
+	["friend"] = "เพื่อน",
+	["friends"] = "เพื่อน",
+	["invite"] = "เชิญ",
+	["accept"] = "ยอมรับ",
+	["decline"] = "ปฏิเสธ",
+	["cancel"] = "ยกเลิก",
+	["confirm"] = "ยืนยัน",
+	["ok"] = "ตกลง",
+	["yes"] = "ใช่",
+	["no"] = "ไม่",
+	["close"] = "ปิด",
+	["open"] = "เปิด",
+	["locked"] = "ล็อกอยู่",
+	["unlock"] = "ปลดล็อก",
+	["unlocked"] = "ปลดล็อกแล้ว",
+	["loading"] = "กำลังโหลด",
+	["please wait"] = "กรุณารอสักครู่",
+	["welcome"] = "ยินดีต้อนรับ",
+	["hello"] = "สวัสดี",
+	["talk"] = "คุย",
+	["interact"] = "ใช้งาน",
+	["collect"] = "เก็บ",
+	["drop"] = "วาง",
+	["throw"] = "ขว้าง",
+	["use"] = "ใช้",
+	["heal"] = "รักษา",
+	["shield"] = "โล่",
+	["weapon"] = "อาวุธ",
+	["weapons"] = "อาวุธ",
+	["armor"] = "เกราะ",
+	["skill"] = "สกิล",
+	["skills"] = "สกิล",
+	["ability"] = "พลังพิเศษ",
+	["abilities"] = "พลังพิเศษ",
+	["cooldown"] = "คูลดาวน์",
+	["ready"] = "พร้อมใช้งาน",
+	["time"] = "เวลา",
+	["timer"] = "จับเวลา",
+	["score"] = "คะแนน",
+	["rank"] = "อันดับ",
+	["leaderboard"] = "กระดานอันดับ",
+	["chat"] = "แชท",
+	["message"] = "ข้อความ",
+	["send"] = "ส่ง",
+	["mute"] = "ปิดเสียง",
+	["unmute"] = "เปิดเสียง",
+	["volume"] = "ระดับเสียง",
+	["music"] = "เพลง",
+	["sound"] = "เสียง",
+	["graphics"] = "กราฟิก",
+	["controls"] = "การควบคุม",
+	["help"] = "ช่วยเหลือ",
+	["info"] = "ข้อมูล",
+	["information"] = "ข้อมูล",
+	["warning"] = "คำเตือน",
+	["error"] = "ข้อผิดพลาด",
+	["success"] = "สำเร็จ",
+	["completed"] = "เสร็จสิ้น",
+	["complete"] = "เสร็จสิ้น",
+	["in progress"] = "กำลังดำเนินการ",
+	["new"] = "ใหม่",
+	["free"] = "ฟรี",
+	["vip"] = "วีไอพี",
+	["pass"] = "บัตรผ่าน",
+	["crate"] = "กล่องสุ่ม",
+	["crates"] = "กล่องสุ่ม",
+	["spin"] = "สุ่มหมุน",
+	["roll"] = "สุ่ม",
+	["trade"] = "แลกเปลี่ยน",
+	["trading"] = "กำลังแลกเปลี่ยน",
+	["gift"] = "ของขวัญ",
+	["donate"] = "สนับสนุน",
+	["afk"] = "ไม่อยู่หน้าจอ",
+	["safe zone"] = "เขตปลอดภัย",
+	["danger"] = "อันตราย",
+	["checkpoint"] = "จุดเช็กพอยต์",
+	["finish"] = "เส้นชัย",
+	["goal"] = "เป้าหมาย",
+	["next"] = "ถัดไป",
+	["previous"] = "ก่อนหน้า",
+	["back"] = "กลับ",
+	["select"] = "เลือก",
+	["selected"] = "เลือกแล้ว",
+	["clear"] = "ล้าง",
+	["reset"] = "รีเซ็ต",
+	["save"] = "บันทึก",
+	["saved"] = "บันทึกแล้ว",
+	["delete"] = "ลบ",
+	["edit"] = "แก้ไข",
+	["search"] = "ค้นหา",
+}
+
+local function hasThaiChar(str)
+	return string.find(str, "[ก-ฮะ-์]") ~= nil
+end
+
+local function isTranslatableText(str)
+	if type(str) ~= "string" then return false end
+	local trimmed = str:match("^%s*(.-)%s*$") or ""
+	if trimmed == "" or #trimmed > 400 then return false end
+	if hasThaiChar(trimmed) then return false end
+	-- ข้ามข้อความที่เป็นตัวเลขล้วนหรือสัญลักษณ์ล้วน
+	if trimmed:match("^[%d%s%p]+$") then return false end
+	-- ข้ามข้อความที่ดูเหมือนชื่อตัวแปร/คีย์ระบบล้วนๆ ไม่มีช่องว่างและไม่มีตัวอักษรภาษาหลัก
+	if not trimmed:find("[%a%z]") then return false end
+	return true
+end
+
+local function lookupGlossary(text)
+	local lower = string.lower(text:match("^%s*(.-)%s*$") or "")
+	if THAI_GLOSSARY[lower] then
+		return THAI_GLOSSARY[lower]
+	end
+	return nil
+end
+
+local function requestExternalThaiTranslate(text)
+	local reqFunc = (syn and syn.request) or (http and http.request) or http_request or request
+	if type(reqFunc) ~= "function" then
+		return nil
+	end
+	local encoded = HttpService:UrlEncode(text)
+	local url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=th&dt=t&q=" .. encoded
+	local ok, resp = pcall(function()
+		return reqFunc({
+			Url = url,
+			Method = "GET",
+		})
+	end)
+	if not ok or not resp or not resp.Body then
+		return nil
+	end
+	local decOk, decoded = pcall(function()
+		return HttpService:JSONDecode(resp.Body)
+	end)
+	if decOk and type(decoded) == "table" and type(decoded[1]) == "table" then
+		local outParts = {}
+		for _, seg in ipairs(decoded[1]) do
+			if type(seg) == "table" and type(seg[1]) == "string" then
+				table.insert(outParts, seg[1])
+			end
+		end
+		local combined = table.concat(outParts, "")
+		if combined ~= "" and hasThaiChar(combined) then
+			return combined
+		end
+	end
+	return nil
+end
+
+local function isOwnModGuiInstance(inst)
+	return inst:IsDescendantOf(screenGui)
+end
+
+local function isTextHolder(inst)
+	return inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox")
+end
+
+local function applyTranslatedValue(inst, thaiText)
+	if not inst or not inst.Parent then return end
+	if isOwnModGuiInstance(inst) then return end
+	pcall(function()
+		if isTextHolder(inst) then
+			inst.Text = thaiText
+		elseif inst:IsA("ProximityPrompt") then
+			inst.ActionText = thaiText
+		end
+	end)
+end
+
+local function getOriginalText(inst)
+	if isOwnModGuiInstance(inst) then return nil end
+	if isTextHolder(inst) then
+		return inst.Text
+	elseif inst:IsA("ProximityPrompt") then
+		return inst.ActionText
+	end
+	return nil
+end
+
+local function processTranslateQueue()
+	if isProcessingTransQueue then return end
+	isProcessingTransQueue = true
+
+	task.spawn(function()
+		while gameTranslateEnabled and #pendingTranslateQueue > 0 do
+			local batch = {}
+			while #pendingTranslateQueue > 0 and #batch < 6 do
+				table.insert(batch, table.remove(pendingTranslateQueue, 1))
+			end
+
+			for _, item in ipairs(batch) do
+				if not gameTranslateEnabled then break end
+				local inst = item.inst
+				local rawText = item.text
+				if inst and inst.Parent and not isOwnModGuiInstance(inst) then
+					local cached = translatedCache[rawText]
+					if cached then
+						applyTranslatedValue(inst, cached)
+					else
+						local apiThai = requestExternalThaiTranslate(rawText)
+						if apiThai then
+							translatedCache[rawText] = apiThai
+							applyTranslatedValue(inst, apiThai)
+						end
+					end
+				end
+			end
+
+			if #pendingTranslateQueue > 0 then
+				task.wait(0.08)
+			end
+		end
+		isProcessingTransQueue = false
+	end)
+end
+
+local function enqueueOrTranslateInstance(inst)
+	if not gameTranslateEnabled then return end
+	if not inst or not inst.Parent or isOwnModGuiInstance(inst) then return end
+
+	local curText = getOriginalText(inst)
+	if not curText or not isTranslatableText(curText) then return end
+
+	if savedGameTexts[inst] == nil then
+		savedGameTexts[inst] = curText
+	end
+
+	local quickThai = lookupGlossary(curText)
+	if quickThai then
+		translatedCache[curText] = quickThai
+		applyTranslatedValue(inst, quickThai)
+		return
+	end
+
+	local cached = translatedCache[curText]
+	if cached then
+		applyTranslatedValue(inst, cached)
+		return
+	end
+
+	table.insert(pendingTranslateQueue, { inst = inst, text = curText })
+	processTranslateQueue()
+end
+
+local function scanAndTranslateAllNow()
+	if not gameTranslateEnabled then return end
+	for _, desc in ipairs(workspace:GetDescendants()) do
+		if isTextHolder(desc) or desc:IsA("ProximityPrompt") then
+			enqueueOrTranslateInstance(desc)
+		end
+	end
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	if pg then
+		for _, desc in ipairs(pg:GetDescendants()) do
+			if not isOwnModGuiInstance(desc) and isTextHolder(desc) then
+				enqueueOrTranslateInstance(desc)
+			end
+		end
+	end
+	pcall(function()
+		local cg = game:GetService("CoreGui")
+		if cg then
+			for _, desc in ipairs(cg:GetDescendants()) do
+				if not isOwnModGuiInstance(desc) and isTextHolder(desc) then
+					enqueueOrTranslateInstance(desc)
+				end
+			end
+		end
+	end)
+end
+
+local function restoreTranslatedTexts()
+	pendingTranslateQueue = {}
+	for inst, origText in pairs(savedGameTexts) do
+		if inst and inst.Parent and not isOwnModGuiInstance(inst) then
+			pcall(function()
+				if isTextHolder(inst) then
+					inst.Text = origText
+				elseif inst:IsA("ProximityPrompt") then
+					inst.ActionText = origText
+				end
+			end)
+		end
+	end
+	savedGameTexts = {}
+end
+
+local function hookNewDescendants(container)
+	return container.DescendantAdded:Connect(function(desc)
+		if not gameTranslateEnabled then return end
+		if isOwnModGuiInstance(desc) then return end
+		if isTextHolder(desc) or desc:IsA("ProximityPrompt") then
+			task.defer(function()
+				if gameTranslateEnabled then
+					enqueueOrTranslateInstance(desc)
+				end
+			end)
+		end
+	end)
+end
+
+local function setGameTranslate(state)
+	gameTranslateEnabled = state
+	refreshGameTransBtnVisual()
+
+	if gameTransConn then
+		gameTransConn:Disconnect()
+		gameTransConn = nil
+	end
+	if gameTransDescConn then
+		gameTransDescConn:Disconnect()
+		gameTransDescConn = nil
+	end
+
+	if not gameTranslateEnabled then
+		restoreTranslatedTexts()
+		return
+	end
+
+	-- แปลทุกอย่างในแมพและ UI ของเกมเป็นภาษาไทยทันทีเมื่อเปิดฟังก์ชัน
+	scanAndTranslateAllNow()
+
+	-- ดักจับข้อความใหม่หรือป้าย/UI ที่โผล่ขึ้นมาในแมพแบบเรียลไทม์
+	gameTransDescConn = hookNewDescendants(workspace)
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	if pg then
+		gameTransConn = pg.DescendantAdded:Connect(function(desc)
+			if not gameTranslateEnabled then return end
+			if isOwnModGuiInstance(desc) then return end
+			if isTextHolder(desc) then
+				task.defer(function()
+					if gameTranslateEnabled then
+						enqueueOrTranslateInstance(desc)
+					end
+				end)
+			end
+		end)
+	end
+end
+
+gameTransToggleBtn.MouseButton1Click:Connect(function()
+	setGameTranslate(not gameTranslateEnabled)
+end)
+
+-- ระบบฟังก์ชัน: 🏃 วิ่งเร็ว (1 - 900) & ⏫ กระโดดสูง (1 - 900)
+local savedDefaultWalkSpeed = 16
+local savedDefaultJumpPower = 50
+local savedDefaultJumpHeight = 7.2
+local savedUseJumpPower = true
+local hasSavedMoveDefaults = false
+
+local function captureMoveDefaults(hum)
+	if not hum or hasSavedMoveDefaults then return end
+	savedDefaultWalkSpeed = hum.WalkSpeed
+	savedUseJumpPower = hum.UseJumpPower
+	savedDefaultJumpPower = hum.JumpPower
+	savedDefaultJumpHeight = hum.JumpHeight
+	hasSavedMoveDefaults = true
+end
+
+local function applyRunAndJumpToHum(hum)
+	if not hum then return end
+	captureMoveDefaults(hum)
+
+	if runEnabled then
+		hum.WalkSpeed = runSpeed
+	elseif hasSavedMoveDefaults then
+		hum.WalkSpeed = savedDefaultWalkSpeed
+	end
+
+	if jumpEnabled then
+		hum.UseJumpPower = true
+		hum.JumpPower = jumpHeight
+	elseif hasSavedMoveDefaults then
+		hum.UseJumpPower = savedUseJumpPower
+		if savedUseJumpPower then
+			hum.JumpPower = savedDefaultJumpPower
+		else
+			hum.JumpHeight = savedDefaultJumpHeight
+		end
+	end
+end
+
+runToggleBtn.MouseButton1Click:Connect(function()
+	runEnabled = not runEnabled
+	refreshRunBtnVisual()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	applyRunAndJumpToHum(hum)
+end)
+
+jumpToggleBtn.MouseButton1Click:Connect(function()
+	jumpEnabled = not jumpEnabled
+	refreshJumpBtnVisual()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	applyRunAndJumpToHum(hum)
+end)
+
+RunService.Heartbeat:Connect(function()
+	if not runEnabled and not jumpEnabled then return end
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		if runEnabled and hum.WalkSpeed ~= runSpeed then
+			hum.WalkSpeed = runSpeed
+		end
+		if jumpEnabled then
+			if not hum.UseJumpPower then
+				hum.UseJumpPower = true
+			end
+			if hum.JumpPower ~= jumpHeight then
+				hum.JumpPower = jumpHeight
+			end
+		end
+	end
+end)
+
+-- ระบบฟังก์ชัน: 🛸 บิน (ปรับความเร็วได้ 1 - 900 และหันตัวละครตามหน้าจอตลอดเวลา)
+local flyConn = nil
+local savedAutoRotate = true
+local savedPlatformStand = false
+local flyVelObj = nil
+local flyGyroObj = nil
+
+local function cleanupFlyPhysics()
+	if flyConn then
+		flyConn:Disconnect()
+		flyConn = nil
+	end
+	if flyVelObj then
+		pcall(function() flyVelObj:Destroy() end)
+		flyVelObj = nil
+	end
+	if flyGyroObj then
+		pcall(function() flyGyroObj:Destroy() end)
+		flyGyroObj = nil
+	end
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		pcall(function()
+			hum.AutoRotate = savedAutoRotate
+			hum.PlatformStand = savedPlatformStand
+		end)
+	end
+end
+
+local function ensureFlyPhysics(char, hum, root)
+	savedAutoRotate = hum.AutoRotate
+	savedPlatformStand = hum.PlatformStand
+	hum.AutoRotate = false
+	hum.PlatformStand = true
+
+	if not flyVelObj or flyVelObj.Parent ~= root then
+		if flyVelObj then pcall(function() flyVelObj:Destroy() end) end
+		flyVelObj = Instance.new("BodyVelocity")
+		flyVelObj.Name = "BlankFlyVelocity"
+		flyVelObj.MaxForce = Vector3.new(1e7, 1e7, 1e7)
+		flyVelObj.Velocity = Vector3.zero
+		flyVelObj.Parent = root
+	end
+
+	if not flyGyroObj or flyGyroObj.Parent ~= root then
+		if flyGyroObj then pcall(function() flyGyroObj:Destroy() end) end
+		flyGyroObj = Instance.new("BodyGyro")
+		flyGyroObj.Name = "BlankFlyGyro"
+		flyGyroObj.MaxTorque = Vector3.new(1e7, 1e7, 1e7)
+		flyGyroObj.P = 25000
+		flyGyroObj.D = 450
+		flyGyroObj.CFrame = root.CFrame
+		flyGyroObj.Parent = root
+	end
+end
+
+local function setFlying(state)
+	flyingEnabled = state
+	refreshFlyBtnVisual()
+
+	if noclipEnabled then
+		applyNoclipStep()
+	end
+
+	if not flyingEnabled then
+		cleanupFlyPhysics()
+		return
+	end
+
+	cleanupFlyPhysics()
+	local initChar = player.Character
+	local initHum = initChar and initChar:FindFirstChildOfClass("Humanoid")
+	local initRoot = initHum and initHum.RootPart
+	if initChar and initHum and initRoot then
+		ensureFlyPhysics(initChar, initHum, initRoot)
+	end
+
+	flyConn = RunService.RenderStepped:Connect(function()
+		if not flyingEnabled then return end
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = hum and hum.RootPart
+		local cam = workspace.CurrentCamera
+		if not char or not hum or not root or not cam then return end
+
+		if not flyVelObj or flyVelObj.Parent ~= root or not flyGyroObj or flyGyroObj.Parent ~= root then
+			ensureFlyPhysics(char, hum, root)
+		end
+
+		local moveDir = hum.MoveDirection
+		local camLook = cam.CFrame.LookVector
+		local flatLook = Vector3.new(camLook.X, 0, camLook.Z)
+		if flatLook.Magnitude < 1e-4 then
+			flatLook = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+		end
+		flatLook = flatLook.Unit
+
+		local flatRight = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
+		if flatRight.Magnitude < 1e-4 then
+			flatRight = flatLook:Cross(Vector3.yAxis)
+		end
+		flatRight = flatRight.Unit
+
+		-- หันตัวละครตามทิศทางหน้าจอ (กล้อง) รวมถึงเอียงตามมุมกล้องขึ้น/ลงเมื่อกำลังบินไปข้างหน้า
+		local lookTargetCFrame = CFrame.lookAt(root.Position, root.Position + camLook.Unit, Vector3.yAxis)
+		flyGyroObj.CFrame = lookTargetCFrame
+
+		if moveDir.Magnitude > 0.05 then
+			local forwardAmt = math.clamp(moveDir:Dot(flatLook), -1, 1)
+			local rightAmt = math.clamp(moveDir:Dot(flatRight), -1, 1)
+
+			local flightVec = Vector3.zero
+			if forwardAmt >= 0 then
+				flightVec = flightVec + (camLook.Unit * forwardAmt)
+			else
+				flightVec = flightVec + (-flatLook * math.abs(forwardAmt))
+			end
+			flightVec = flightVec + (flatRight * rightAmt)
+
+			if flightVec.Magnitude > 1 then
+				flightVec = flightVec.Unit
+			end
+
+			flyVelObj.Velocity = flightVec * flySpeed
+		else
+			-- หยุดเดิน: ลอยค้างอยู่กลางอากาศโดยไม่ตก
+			flyVelObj.Velocity = Vector3.zero
+			root.AssemblyLinearVelocity = Vector3.zero
+		end
+	end)
+end
+
+flyToggleBtn.MouseButton1Click:Connect(function()
+	setFlying(not flyingEnabled)
+end)
+
+player.CharacterAdded:Connect(function(newChar)
+	hasSavedMoveDefaults = false
+	savedPartCanCollide = {}
+	task.spawn(function()
+		local hum = newChar:WaitForChild("Humanoid", 5)
+		if hum then
+			captureMoveDefaults(hum)
+			applyRunAndJumpToHum(hum)
+		end
+	end)
+	if noclipEnabled then
+		task.wait(0.2)
+		setNoclip(true)
+	end
+	if flyingEnabled then
+		task.wait(0.25)
+		setFlying(true)
+	end
+end)
+
+local function getSizeByScale(pct)
+	local c = math.clamp(math.floor(pct + 0.5), 1, 100)
+	local m = c <= 50 and (0.28 + ((c - 1) / 49) * 0.72) or (1.0 + ((c - 50) / 50) * 0.65)
+	return math.max(160, math.floor(baseW * m + 0.5)), math.max(110, math.floor(baseH * m + 0.5)), math.max(24, math.floor(topH * m + 0.5)), m
+end
+
+setScaleSliderVal = function(pct)
+	currentScale = math.clamp(math.floor(pct + 0.5), 1, 100)
+	local w, h, th, m = getSizeByScale(currentScale)
+	topBar.Size = UDim2.new(1,0,0,th)
+	avatarBox.Size = UDim2.new(0, math.max(18, math.floor(42*m)), 0, math.max(18, math.floor(42*m)))
+	titleLabel.TextSize = math.max(9, math.floor(14*m))
+	titleLabel.Position = UDim2.new(0, avatarBox.Size.X.Offset + 10, 0, 0)
+	local tabH = math.max(24, math.floor(30*m))
+	settingsTabBtn.Size = UDim2.new(1,-10,0,tabH)
+	settingsTabBtn.Position = UDim2.new(0,5,0,6)
+	settingsTabBtn.TextSize = math.max(8, math.floor(11*m))
+	mainTabBtn.Size = UDim2.new(1,-10,0,tabH)
+	mainTabBtn.Position = UDim2.new(0,5,0,6 + tabH + 6)
+	mainTabBtn.TextSize = math.max(8, math.floor(11*m))
+	aiTabBtn.Size = UDim2.new(1,-10,0,tabH)
+	aiTabBtn.Position = UDim2.new(0,5,0,6 + (tabH + 6) * 2)
+	aiTabBtn.TextSize = math.max(8, math.floor(11*m))
+	statusLabel.TextSize = math.max(7, math.floor(9*m))
+	mainFrame.Size = UDim2.new(0, w, 0, isMinimized and th or h)
+end
+
+minimizeBtn.MouseButton1Click:Connect(function()
+	isMinimized = not isMinimized
+	local w, h, th = getSizeByScale(currentScale)
+	contentArea.Visible = not isMinimized
+	avatarBox.Visible = not isMinimized
+	minimizeBtn.Text = isMinimized and "+" or "-"
+	TweenService:Create(mainFrame, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = UDim2.new(0, w, 0, isMinimized and th or h)
+	}):Play()
+end)
+
+local function setVis(v)
+	mainFrame.Visible = v
+	toggleBtn.Visible = not v
+end
+closeBtn.MouseButton1Click:Connect(function() setVis(false) end)
+toggleBtn.MouseButton1Click:Connect(function() setVis(true) end)
+UserInputService.InputBegan:Connect(function(i, gp)
+	if not gp and i.KeyCode == Enum.KeyCode.RightShift then
+		setVis(not mainFrame.Visible)
+	end
+end)
+
+local dragging, dragStart, startPos
+topBar.InputBegan:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+		dragging, dragStart, startPos = true, i.Position, mainFrame.Position
+		i.Changed:Connect(function()
+			if i.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+UserInputService.InputChanged:Connect(function(i)
+	if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+		local d = i.Position - dragStart
+		mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+	end
+end)
+
+
+-- ระบบหมวดหมู่: 💻 คุยAi (แสดงเฉพาะข้อความแบบกระชับ ไม่กินพื้นที่ใหญ่)
+local aiMsgOrder = 0
+local aiConversationHistory = {}
+local isAiReplying = false
+
+local function appendChatBubble(senderRole, messageText)
+	aiMsgOrder = aiMsgOrder + 1
+	local isUser = (senderRole == "user")
+	local cleanMsg = tostring(messageText)
+
+	-- คำนวณความสูงให้พอดีกับข้อความจริง ไม่เหลือพื้นที่ว่างใหญ่ๆ ด้านล่าง
+	local approxCharsPerLine = 38
+	local linesCount = 0
+	for line in (cleanMsg .. "\n"):gmatch("(.-)\n") do
+		local len = math.max(1, #line)
+		linesCount = linesCount + math.max(1, math.ceil(len / approxCharsPerLine))
+	end
+	local rowH = math.max(18, linesCount * 13 + 4)
+
+	local row = Instance.new("Frame")
+	row.Name = isUser and "UserRow" or "AiRow"
+	row.LayoutOrder = aiMsgOrder
+	row.Size = UDim2.new(1, 0, 0, rowH)
+	row.BackgroundTransparency = 1
+	row.BorderSizePixel = 0
+	row.Parent = aiChatScroll
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -6, 1, 0)
+	lbl.Position = UDim2.new(0, 3, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = isUser and ("🧑 ผู้ใช้: " .. cleanMsg) or ("💻Ai: " .. cleanMsg)
+	lbl.TextColor3 = isUser and Color3.fromRGB(255, 160, 160) or Color3.fromRGB(219, 234, 254)
+	lbl.Font = isUser and Enum.Font.GothamBold or Enum.Font.Gotham
+	lbl.TextSize = 10
+	lbl.TextWrapped = true
+	lbl.TextXAlignment = isUser and Enum.TextXAlignment.Left or Enum.TextXAlignment.Right
+	lbl.TextYAlignment = Enum.TextYAlignment.Top
+	lbl.Parent = row
+end
+
+local function generateSmartAiReply(promptText)
+	local raw = promptText:match("^%s*(.-)%s*$") or ""
+	local low = string.lower(raw)
+
+	if low:find("สวัสดี") or low:find("หวัดดี") or low:find("ดีจ้า") or low:match("^hi") or low:match("^hello") then
+		return "สวัสดีครับ มีอะไรให้ช่วยพิมพ์มาได้เลย"
+	end
+
+	if low:find("ชื่ออะไร") or low:find("เป็นใคร") or low:find("ใครเนี่ย") then
+		return "ผมคือ 💻Ai ผู้ช่วยในเมนูนี้ครับ"
+	end
+
+	if low:find("กี่โมง") or low:find("เวลา") or low:find("วันนี้วันอะไร") or low:find("วันที่") then
+		return "วันที่ " .. os.date("%d/%m/%Y เวลา %H:%M:%S") .. " ครับ"
+	end
+
+	if low:find("บิน") or low:find("fly") then
+		return "🛸 บิน อยู่ในหมวด 💠 ฟังก์ชันหลัก ปรับความเร็ว 1-900 ได้ครับ"
+	end
+	if low:find("ทะลุ") or low:find("noclip") then
+		return "👻 ทะลุกำแพง อยู่ในหมวด 💠 ฟังก์ชันหลัก เปิดคู่กับบินจะผ่านพื้น/เพดานได้ครับ"
+	end
+	if low:find("แปล") or low:find("ภาษา") then
+		return "เปิด 🌐 แปลภาษาเกม ในหมวด 💠 ฟังก์ชันหลัก เพื่อแปลข้อความในเกมเป็นไทยครับ"
+	end
+
+	if low:find("ปิง") or low:find("ping") or low:find("แลค") then
+		local pMs = math.floor(getServerPingMs() + 0.5)
+		local fNum = math.floor(smoothedServerFps + 0.5)
+		return string.format("ปิง %d ms | เซิฟ %d FPS ครับ", pMs, fNum)
+	end
+
+	local mathExpr = low:match("^([%d%+%-%*/%.%(%)%s]+)$")
+	if mathExpr and mathExpr:find("[%+%-%*/]") and type(loadstring) == "function" then
+		local loadOk, fn = pcall(loadstring, "return " .. mathExpr)
+		if loadOk and type(fn) == "function" then
+			local ok, ans = pcall(fn)
+			if ok and type(ans) == "number" and ans == ans then
+				return raw .. " = " .. tostring(ans)
+			end
+		end
+	end
+
+	if low:find("สบายดี") or low:find("เป็นไง") then
+		return "สบายดีครับ แล้วคุณเล่นเกมอะไรอยู่ครับ?"
+	end
+	if low:find("ขอบคุณ") or low:find("แต้ง") or low:find("เก่ง") then
+		return "ยินดีครับ มีอะไรถามต่อได้เลย"
+	end
+
+	local lastAiMsg = ""
+	for i = #aiConversationHistory, 1, -1 do
+		if aiConversationHistory[i].role == "ai" then
+			lastAiMsg = aiConversationHistory[i].text
+			break
+		end
+	end
+
+	if #raw <= 24 then
+		return 'รับเรื่อง "' .. raw .. '" ครับ ให้ช่วยต่อยอดยังไงดี?'
+	elseif lastAiMsg ~= "" then
+		return 'เรื่อง "' .. raw .. '" น่าสนใจครับ อยากเน้นตรงไหนเป็นพิเศษไหม?'
+	else
+		return 'รับข้อความ "' .. raw .. '" แล้วครับ อยากให้ช่วยอะไรก่อนดี?'
+	end
+end
+
+local function sendAiChatMessage()
+	if isAiReplying then return end
+	local rawText = aiInputBox.Text or ""
+	local trimmed = rawText:match("^%s*(.-)%s*$") or ""
+	if trimmed == "" then return end
+
+	aiInputBox.Text = ""
+	appendChatBubble("user", trimmed)
+	table.insert(aiConversationHistory, { role = "user", text = trimmed })
+
+	isAiReplying = true
+	task.delay(0.18, function()
+		local reply = generateSmartAiReply(trimmed)
+		appendChatBubble("ai", reply)
+		table.insert(aiConversationHistory, { role = "ai", text = reply })
+		isAiReplying = false
+	end)
+end
+
+aiSendBtn.MouseButton1Click:Connect(function()
+	sendAiChatMessage()
+end)
+
+aiInputBox.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		sendAiChatMessage()
+	end
+end)
+
+appendChatBubble("ai", "สวัสดีครับ พิมพ์ข้อความแล้วกด ส่ง ได้เลย")
+
+pcall(function()
+	setScaleFromSlider(currentScale)
+	setFlySpeedVal(flySpeed)
+	setRunSpeedVal(runSpeed)
+	setJumpHeightVal(jumpHeight)
+	applyGuiLang("ไทย")
+	refreshTabVisual()
+end)
